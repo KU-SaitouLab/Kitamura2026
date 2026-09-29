@@ -1,0 +1,158 @@
+# DEG analysis
+
+# Requirements
+
+# R version 4.3.1 (2023-06-16)
+# data.table_1.14.8
+# gplots_3.2.0
+# gridExtra_2.3
+# knitr_1.43
+# Matrix_1.6-1
+# patchwork_1.1.3
+# pheatmap_1.0.12
+# plotly_4.10.2
+# RColorBrewer_1.1.3
+# scales_1.2.1 
+# Seurat_4.3.0.1
+# SeuratWrappers_0.3.1
+# tidyverse_2.0.0
+# viridis_0.6.4
+# dendextend_1.19.1
+# Bioconductor 3.17
+# MAST_1.26.0
+
+
+## 1.DEG across clusters (Figure 2E)
+
+seuratR <- readRDS("germ_recode.rds")
+
+Idents(seuratR) <- "cluster"
+
+a1 <- FindMarkers(object=seuratR, slot="data", base = exp(1), ident.1 = "CLUSTER", ident.2 = NULL, test.use = "MAST", logfc.threshold =0)
+a1$gene <- row.names(a1); a1$avg_log2FC <- round(a1$avg_logFC/log(2),5)
+
+### CLUSTER: M1-M9, PL1-PL3, L1-L4, ZP
+### abs(avg_log2FC) >= 1.8 AND p_val_adj < 0.01 -> DEG_LIST.txt
+
+## 2.Mean expressions (wo RECODE) per sample_cluster (Figure 2E)
+
+seurat <- readRDS("germ_iPSC_worecode.rds")
+
+meta <- seurat@meta.data
+
+meta$sample <- meta$sample %>% 
+  factor(levels=c("7wpf","9wpf","10wpf","13wpf","16wpf","11W",
+                  "1390G3526_ag77","1390G3526_ag119","NCLCN261_ag75","NCLCN261_ag121","NCLCN261_ag19W","NCLCN12_ag19W","XCL4_ag91"))
+
+meta$cluster <- meta$cluster %>% 
+  factor(levels=c("iPSC",paste0("M",1:9),paste0("PL",1:3),paste0("L",1:4),"ZP","D","U"))
+
+# sample_cluster combinations with >= 5 cells (excluding iPSC and U)
+
+sample_cl <- as.data.frame(table(meta$sample, meta$cluster)) 
+sample_cl <- reshape2::dcast(sample_cl, Var1 ~ Var2, value.var="Freq")
+colnames(sample_cl)[1] <- "sample"
+
+sample_cl <- reshape2::melt(sample_cl, id.vars="sample", variable.name = "cluster", value.name="count"); sample_cl$sample_cluster <- paste(sample_cl$sample, sample_cl$cluster, sep="_")
+sample_cl <- sample_cl[sample_cluster$cluster!="iPSC" & sample_cluster$cluster!="U" & sample_cluster$count>=5,]
+sample_cl2 <- sample_cl$sample_cluster
+
+cell <- meta; cell$sample_cluster <- paste(cell$sample, cell$cluster, sep="_")
+
+# mean values
+
+data0 <- read.delim("DEG_LIST.txt", header= TRUE)
+
+for (i in 1:length(sample_cl2)){
+  cl <- sample_cl2[i]
+  cell1 <- cell %>% filter(sample_cluster==cl)
+  cellList <- row.names(cell1)
+  data1 <- as.data.frame(GetAssayData(seurat))[,cellList] %>% expm1() %>% rowMeans() %>% log1p() %>% round(4) %>% as.data.frame()
+  colnames(data1) <- cl
+  data1$gene <- row.names(data1)
+  data0 <- merge(data0, data1, by.x="gene", by.y="gene", incomparable = NA)
+}
+write.table(data0, "germ_iPSC_worecode_mean_sample_cluster.txt", sep="\t",quote=FALSE, row.names=FALSE)
+
+## 3.UHC and heatmap (Figure 2E)
+
+name <- "DEG_LIST_germ_iPSC_worecode_mean_sample_cluster_rel_hc"
+
+dat <- read.delim("germ_iPSC_worecode_mean_sample_cluster.txt", header = TRUE, check.names = FALSE)
+
+row.names(dat) <- dat[,1]
+dat2 <- dat[,-1]
+ffile <- as.matrix(dat2 - apply(dat2, 1, median))
+
+hc_c <- t(ffile) %>% dist(method="euclidean") %>%  hclust(method = "ward.D2") 
+saveRDS(hc_c, paste0(name,".rds"))
+
+hc_r <- ffile %>% dist(method="euclidean") %>%  hclust(method = "ward.D2") 
+saveRDS(hc_r, paste0(name,"_gene.rds"))
+
+k20 <- cutree(hc_r,k = 20, order_clusters_as_data = FALSE)
+genes <- hc_r$labels[hc_r$order]
+out <- data.frame(gene = genes, row = hc_r$order,
+                  order = seq_along(genes), k20 = k20[genes])
+out$geneCluster <- case_when(
+  out$k20 <= 6  ~ "cl1",
+  out$k20 == 7  ~ "cl2",
+  out$k20 <= 11 ~ "cl3",
+  out$k20 <= 13 ~ "cl4",
+  TRUE          ~ "cl5"
+)
+write.table(out, paste0(name, "_gene_k20_cl5.txt"), sep = "\t", quote = FALSE, row.names = FALSE)
+
+
+hm <- heatmap.2(ffile, dendrogram="both",trace="none", density.info="none", scale="none", Rowv=as.dendrogram(hc_r), Colv=as.dendrogram(hc_c), cexRow=0.4,cexCol=0.5,
+                labRow=FALSE, labCol=colnames(ffile))
+
+
+## 4.Mean expressions (wo RECODE), vivo/vitro (Figure 2E)
+
+a1 <- c(paste0("M",1:9),paste0("PL",1:3),paste0("L",1:4),"ZP","D","U")
+a2 <- c("iPSC",paste0("M",1:9),paste0("PL",1:3),paste0("L",1:4),"ZP","U")
+
+seurat <- readRDS("germ_iPSC_worecode.rds")
+cell <- seurat@meta.data
+
+seu1 <- subset(seurat, sample2%in%c("vivo1","vivo2")==TRUE)
+seu2 <- subset(seurat, sample2%in%c("vivo1","vivo2")==FALSE)
+cell.1 <- seu1@meta.data
+cell.2 <- seu2@meta.data
+
+data0 <- read.delim("DEG_LIST.txt", header= TRUE)
+
+for (i in 1:length(a1)){
+  cl <- a1[i]
+  cell1 <- cell.1 %>% filter(cluster==cl)
+  cellList <- row.names(cell1)
+  data1 <- as.data.frame(GetAssayData(seu1))[,cellList] %>% expm1() %>% rowMeans() %>% log1p() %>% round(4) %>% as.data.frame()
+  colnames(data1) <- paste0(cl,"_vivo")
+  data1$gene <- row.names(data1)
+  data0 <- merge(data0, data1, by.x="gene", by.y="gene", incomparable = NA)
+}
+for (i in 1:length(a2)){
+  cl <- a2[i]
+  cell1 <- cell.2 %>% filter(cluster==cl)
+  cellList <- row.names(cell1)
+  data1 <- as.data.frame(GetAssayData(seu2))[,cellList] %>% expm1() %>% rowMeans() %>% log1p() %>% round(4) %>% as.data.frame()
+  colnames(data1) <- paste0(cl,"_vitro")
+  data1$gene <- row.names(data1)
+  data0 <- merge(data0, data1, by.x="gene", by.y="gene", incomparable = NA)
+}
+write.table(data0, "germ_iPSC_worecode_mean_cluster_vivo_vitro.txt", sep="\t",quote=FALSE, row.names=FALSE)
+
+
+## 5.Comparison of vivo and vitro (Figure 2F)
+
+seurat <- readRDS("germ_iPSC_worecode.rds")
+
+Idents(seurat) <- "sample2"
+
+seurat_sub <- subset(seurat, cluster=="CLUSTER")
+a1 <- FindMarkers(object=seurat_sub, slot="data", base = exp(1), ident.1 = "vivo1", ident.2 = c("G526","N261","N012","X253"), test.use = "MAST", logfc.threshold =0)
+a1$gene <- row.names(a1); a1$avg_log2FC <- round(a1$avg_logFC/log(2),5)
+
+### CLUSTER: M1-M9, PL1-PL3, L1
+### avg_log2FC >= 1 AND p_val_adj < 0.01, $avg_log2FC <= -1 AND data$p_val_adj < 0.01
