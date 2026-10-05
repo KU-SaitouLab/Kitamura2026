@@ -1,0 +1,58 @@
+# ChIPseq analysis
+
+## 1. Trimming, mapping and removal of duplicates
+
+# Trim Galore v0.6.6 (https://www.bioinformatics.babraham.ac.uk/projects/trim_galore/)
+trim_galore -q 20 --gzip -o $OUTDIR --paired $FASTQ_F $FASTQ_R
+
+# Trimmed reads (Trim Galore naming: <input name>_val_1/2.fq.gz)
+# Adjust the suffix (.fastq.gz / .fq.gz) to match the input files
+TRIM_F="$OUTDIR"/$(basename "$FASTQ_F" .fastq.gz)_val_1.fq.gz
+TRIM_R="$OUTDIR"/$(basename "$FASTQ_R" .fastq.gz)_val_2.fq.gz
+
+# bowtie2 v2.3.4.1 (https://doi.org/10.1038/nmeth.1923)
+bowtie2 -t -p 8 --very-sensitive -X 1000 -x $REF_GN -1 $TRIM_F -2 $TRIM_R -S "$OUTDIR"/"$SAMPLE".sam
+
+# samtools_1.9 https://doi.org/10.1093/gigascience/giab008
+samtools view -h "$OUTDIR"/"$SAMPLE".sam \
+| awk 'BEGIN{OFS="\t"}{if($1~/^@/)print $0;else if($2~/^99|^147|^83|^163/)print $0}' \
+| awk 'BEGIN{OFS="\t"}{if($1~/^@/)print $0;else if($3~/^chr([0-9]+|X|Y)$/)print $0}' > "$OUTDIR"/tmp_"$SAMPLE".sam 
+
+# Picard v2.18.21 (http://broadinstitute.github.io/picard/)
+picard -Xms8G -Xmx16G -XX:ParallelGCThreads=8 SortSam INPUT="$OUTDIR"/tmp_"$SAMPLE".sam OUTPUT="$OUTDIR"/"$SAMPLE"_sorted.bam SO=coordinate VALIDATION_STRINGENCY=LENIENT CREATE_INDEX=true
+picard -Xms8G -Xmx16G -XX:ParallelGCThreads=8 MarkDuplicates REMOVE_DUPLICATES=true MAX_RECORDS_IN_RAM=350000 I="$OUTDIR"/"$SAMPLE"_sorted.bam O="$OUTDIR"/"$SAMPLE"_sorted_rmdup.bam
+
+# Sort by read name for bamtobed -bedpe
+picard -Xms8G -Xmx16G -XX:ParallelGCThreads=8 SortSam I="$OUTDIR"/"$SAMPLE"_sorted_rmdup.bam    O="$OUTDIR"/tmp_"$SAMPLE".bam  SORT_ORDER=queryname
+
+# bedtools v2.27.1 (https://doi.org/10.1093/bioinformatics/btq033)
+bedtools bamtobed -bedpe -i "$OUTDIR"/tmp_"$SAMPLE".bam > "$OUTDIR"/"$SAMPLE"_sorted_rmdup.bedpe 
+
+awk 'BEGIN{OFS="\t"}{print $1,$2,$6,$9}' "$OUTDIR"/"$SAMPLE"_sorted_rmdup.bedpe | sort -k1,1 -k2,2n > "$OUTDIR"/"$SAMPLE"_sorted_rmdup.bed
+
+## 2. Read counts per ROI and normalization by total reads (and region length)
+
+# bedtools v2.27.1 (https://doi.org/10.1093/bioinformatics/btq033)
+bedtools intersect -a ROI.bed   -b  "$OUTDIR"/"$SAMPLE"_sorted_rmdup.bed -c -F 0.50 -nonamecheck > "$SAMPLE"_ROI.bed 
+
+# Total number of fragments after duplicate removal (used for normalization)
+wc -l < "$OUTDIR"/"$SAMPLE"_sorted_rmdup.bed > "$OUTDIR"/"$SAMPLE"_total_fragments.txt
+
+# Normalization
+#   FPM  = count / total fragments * 1e6
+#   FPKM = count / total fragments * 1e6 / (ROI length / 1e3)
+
+
+## 3. Peak calling
+# H3K4me3, CTCF: macs2 / H3K27me3, H3K9me3: epic2
+
+# macs2 v2.2.7.1 (https://doi.org/10.1186/gb-2008-9-9-r137)
+macs2 callpeak -t "$OUTDIR"/"$SAMPLE"_sorted_rmdup.bam     -c "$OUTDIR"/INPUT_sorted_rmdup.bam   -f BAMPE -n "$SAMPLE" -g hs -B --outdir "$OUTDIR"
+
+# epic2 v0.0.52 (https://doi.org/10.1093/bioinformatics/btz232)
+# Input: BEDPE from section 1, sorted by position
+sort -k1,1 -k2,2n "$OUTDIR"/"$SAMPLE"_sorted_rmdup.bedpe > "$OUTDIR"/"$SAMPLE"_sorted_rmdup_s.bedpe
+sort -k1,1 -k2,2n "$OUTDIR"/INPUT_sorted_rmdup.bedpe   > "$OUTDIR"/INPUT_sorted_rmdup_s.bedpe
+epic2  -t "$OUTDIR"/"$SAMPLE"_sorted_rmdup_s.bedpe    -c "$OUTDIR"/INPUT_sorted_rmdup_s.bedpe    -gn hg38 -o  "$OUTDIR"/"$SAMPLE"_epic2_peaks.bed
+
+

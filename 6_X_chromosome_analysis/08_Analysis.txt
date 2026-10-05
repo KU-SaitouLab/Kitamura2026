@@ -1,0 +1,96 @@
+# X chromosome analysis of mCG data
+
+## 1. Allele-specific mCG level per region from CpG data
+# bedtools v2.27.1 (https://doi.org/10.1093/bioinformatics/btq033)
+
+SAMPLE=SAMPLE
+BIN=REGION_LIST.bed          # chr, start, end (no duplicated regions), for genomewide-10kb-bins, promoters, CpGIs
+
+# Run separately for each region set (output files renamed accordingly)
+
+for G in genome1 genome2; do
+  INPUT="$SAMPLE"_dedup_"$G"_allcpg_list.txt.gz   # chr, pos (1-based), meth reads, unmeth reads, mCG ratio
+
+  # CpG -> BED: chr, start, end, meth reads, total reads
+  gzip -dc "$INPUT" \
+    | awk 'BEGIN{OFS="\t"} {print $1, $2-1, $2, $3, $3+$4}' > tmp_cpg_"$G".bed
+
+  # Sum methylated and total reads of CpGs in each region
+  # Regions with total reads >= 10 are kept
+  # mCG level = sum(meth reads) / sum(total reads), truncated to 3 decimals
+  cut -f1-3 "$BIN" \
+    | bedtools intersect -a - -b tmp_cpg_"$G".bed -wa -wb \
+    | bedtools groupby -i - -g 1-3 -c 7,8 -o sum,sum \
+    | awk 'BEGIN{OFS="\t"} $5 >= 10 {print $1, $2, $3, $4, $5, int($4*1000/$5)/1000}' \
+    > "$SAMPLE"_"$G"_ROI.bed      # chr, start, end, meth reads, total reads, mCG level
+
+  rm -f tmp_cpg_"$G".bed
+done
+
+
+
+## 2. Allele-specific distribution of mCG levels (Figure 5A)
+
+# R version 4.4.2 (2024-10-31)
+# tidyverse_2.0.0
+
+# Combine genome1 (Xa) and genome2 (Xi) data of all samples (chrX)
+#   <SAMPLE>_genome1_ROI.bed / <SAMPLE>_genome2_ROI.bed from the previous step
+#   columns: chr, start, end, meth reads, total reads, mCG, phase (genome1 or genome2), sample
+
+ggplot(data=data,aes(x=sample,y=mCG)) +
+  geom_violin(alpha=0.3, colour="gray30", scale="width") +
+  stat_summary(fun=mean, geom="crossbar", width=0.5) +
+  facet_grid(.~phase)
+  
+
+## 3. Chromosome-wide distribution of allele-specific mCG levels (Figure 5B-F)
+
+# R version 4.4.2 (2024-10-31)
+# tidyverse_2.0.0
+
+# Input: allele-specific mCG levels of genome-wide 10-kb bins (chrX)
+#   (genomewide_10kb_slide10kb_GRCh38.bed used as REGION_LIST in the previous step)
+#   <SAMPLE>_genome1_ROI.bed (Xa) / <SAMPLE>_genome2_ROI.bed (Xi)
+#   columns: chr, start, end, meth, total, mCG
+
+# --- bash ---
+# Assign 10-kb bins to 1-Mb windows (sliding by 250 kb)
+# bedtools intersect -a genomewide_1Mb_slide250kb_GRCh38.bed -b <SAMPLE>_<genome>_ROI.bed -wa -wb > <SAMPLE>_<genome>_1Mb.bed
+
+# --- R ---
+# data: mean mCG of 10-kb bins in each 1-Mb window was calculated in R
+#   columns: chr, start, end (1-Mb window), mCG (mean of 10-kb bins),
+#            phase (genome1 = Xa, genome2 = Xi), sample
+#   center = (start + end) / 2
+
+ggplot(data, aes(x = center, y = mCG, colour = phase)) +
+  geom_line(alpha = 0.5) +
+  geom_point(alpha = 0.3, size = 0.5) +
+  facet_wrap(~ sample, ncol = 1)
+  
+
+## 4. Chromosome-wide visualization of mCG levels at CpGIs (non-allele-specific) (Figure 7B)
+
+# R version 4.4.2 (2024-10-31)
+# tidyverse_2.0.0  
+
+# Input: mCG levels of CpG islands (chrX), non-allele-specific 
+#   (see XXX section, mean of per-CpG mCG ratios; CpGs with 4-200 reads)
+#   columns: chr, start, end, CG-count, mCG_ratio_mean
+
+# --- bash ---
+# Assign CpGIs to 1-Mb windows (sliding by 250 kb)
+# CpGIs overlapping a window by >= 1 bp are included
+# bedtools intersect -a genomewide_1Mb_slide250kb_GRCh38.bed -b <SAMPLE>_ROI.bed -wa -wb > <SAMPLE>_1Mb.bed
+
+# --- R ---
+# data: mean mCG of CpGIs in each 1-Mb window was calculated in R
+#   columns: chr, start, end (1-Mb window), mCG (mean of CpGIs), sample
+#   center = (start + end) / 2
+
+ggplot(data, aes(x = center, y = mCG, group = sample, color = sample)) +
+  geom_line(alpha = 0.5) +
+  geom_point(alpha = 0.3, size = 0.5)
+  
+  

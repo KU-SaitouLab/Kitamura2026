@@ -1,0 +1,46 @@
+# Allele-specific read assignment in 10x scRNA-seq
+
+## 1. Create a reference with SNP positions N-masked
+
+# CellRanger v6.0.1 (https://www.10xgenomics.com/support/software/cell-ranger)
+
+cellranger mkref \
+--genome=ref_hapmask \
+--fasta=ref_hapmask.fa \
+--genes=genes.gtf.gz
+
+## 2. Split reads by haplotype
+
+REF=ref_hapmask
+ID=SAMPLENAME
+SAMPLE=SAMPLENAME                     # sample name prefix of the original FASTQ files
+FASTQ=/path/to/fastq                  # directory containing the original FASTQ files
+SNP=clair3whatshap3_phased_snpsplit_align.txt
+BAMTOFASTQ=/path/to/cellranger-6.0.1/lib/bin/bamtofastq
+
+# Align to the N-masked reference
+cellranger count --id="$ID" --fastqs="$FASTQ" --sample="$SAMPLE" \
+  --transcriptome="$REF" --chemistry=auto \
+  --jobmode=local --localcores=20 --localmem=80
+
+# SNPsplit v0.3.2 (https://github.com/FelixKrueger/SNPsplit)
+SNPsplit --snp_file "$SNP" --single_end "$ID"/outs/possorted_genome_bam.bam 
+
+# Convert haplotype-specific BAMs back to FASTQ
+"$BAMTOFASTQ" --nthreads=8 possorted_genome_bam.genome1.bam fastq_genome1
+"$BAMTOFASTQ" --nthreads=8 possorted_genome_bam.genome2.bam fastq_genome2
+
+# Count per haplotype
+# bamtofastq writes FASTQs to a subdirectory with the sample name "bamtofastq"
+DIR1=$(ls -d fastq_genome1/*/)
+DIR2=$(ls -d fastq_genome2/*/)
+
+cellranger count --id=genome1 --fastqs="$DIR1" --sample=bamtofastq \
+  --transcriptome="$REF" --chemistry=auto \
+  --jobmode=local --localcores=20 --localmem=80
+
+cellranger count --id=genome2 --fastqs="$DIR2" --sample=bamtofastq \
+  --transcriptome="$REF" --chemistry=auto \
+  --jobmode=local --localcores=20 --localmem=80
+  
+  

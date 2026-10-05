@@ -1,0 +1,419 @@
+# X chromosome analysis of 10x scRNAseq data
+
+## 1. Import allele-specific count matrices and match cells to the non-allele-specific analysis
+
+# R version 4.3.1 (2023-06-16)
+# Matrix_1.6-1
+# RColorBrewer_1.1.3
+# Seurat_4.3.0.1
+# tidyverse_2.0.0
+
+library(tidyverse)
+library(Seurat)
+library(RColorBrewer)
+library(Matrix)
+
+sample <- c("1390G3526_ag77",
+            "1390G3526_ag119",
+            "NCLCN12_ag19W",
+            "NCLCN261_ag75",
+            "NCLCN261_ag121",
+            "NCLCN261_ag19W",
+            "XCL4_ag91")
+
+seurat<-sample %>%
+  setNames(.,.) %>% 
+  lapply(function(x){
+    Read10X_h5(paste0(x,"/genome1/filtered_feature_bc_matrix.h5")) %>% 
+      `colnames<-`(paste0(x,"_",colnames(.)))
+  })  %>% 
+  Reduce(Matrix::cbind2, .)
+
+seurat<-CreateSeuratObject(counts=seurat,min.cells=0,min.features = 0)
+
+seurat@meta.data$sample<-colnames(seurat@assays$RNA@counts) %>% 
+  sapply(function(x){
+    strsplit(x,split="_[ATGC][ATGC]")[[1]][1] %>% 
+      factor(levels=sample)
+  })
+seurat@meta.data$sample2<-seurat@meta.data$sample %>% 
+  sapply(function(x){
+    paste(x,"g1", sep="_")
+  })
+
+seug1 <- seurat
+
+seurat<-sample %>%
+  setNames(.,.) %>% 
+  lapply(function(x){
+    Read10X_h5(paste0(x,"/genome2/filtered_feature_bc_matrix.h5")) %>% 
+      `colnames<-`(paste0(x,"_",colnames(.)))
+  })  %>% 
+  Reduce(Matrix::cbind2, .)
+
+seurat<-CreateSeuratObject(counts=seurat,min.cells=0,min.features = 0)
+
+seurat@meta.data$sample<-colnames(seurat@assays$RNA@counts) %>% 
+  sapply(function(x){
+    strsplit(x,split="_[ATGC][ATGC]")[[1]][1] %>% 
+      factor(levels=sample)
+  })
+seurat@meta.data$sample2<-seurat@meta.data$sample %>% 
+  sapply(function(x){
+    paste(x,"g2", sep="_")
+  })
+
+seug2 <- seurat
+
+meta_ref <- readRDS("germ_iPSC_worecode_meta.rds")
+
+# Keep genome1 cells that are included in the non-allele-specific analysis (Figure 2)
+cellList <- rownames(meta_ref)
+seug1[["CellName"]] <- colnames(seug1)
+seug1.2 <- subset(seug1, subset = CellName %in% cellList)
+
+# Keep genome2 cells that are present in the filtered genome1 data
+cellList2 <- colnames(seug1.2)
+seug2[["CellName"]] <- colnames(seug2)
+seug2.2 <- subset(seug2, subset = CellName %in% cellList2)
+
+# Keep genome1 cells that are present in the filtered genome2 data
+cellList3 <- colnames(seug2.2)
+seug1.2 <- subset(seug1.2, subset = CellName %in% cellList3)
+
+# Add metadata from the non-allele-specific analysis (Figure 2)
+cellList <- colnames(seug1.2)
+meta_ref[["cell"]] <- rownames(meta_ref)
+meta_ref1 <- subset(meta_ref, subset = cell %in% cellList)
+
+obj_meta <- seug1.2@meta.data %>% rownames_to_column("cell")
+obj_meta_Ref <- meta_ref1
+obj_meta_Ref$sampleGroup <- obj_meta_Ref$sample2     # "G526", "N261", "N012", "X253", "vivo1", "vivo2"
+joined_meta <- inner_join(obj_meta, obj_meta_Ref, by = c("cell" = "cell")) %>% 
+  column_to_rownames("cell") %>% dplyr::select(seurat_clusters,cluster,cluster2,S.Score,G2M.Score,Meiosis.Score,Phase,sampleGroup,cluster_sub)
+seug1.2 <- AddMetaData(object = seug1.2, metadata = joined_meta)
+
+saveRDS(seug1.2, file = "Phase_genome1_filtered.rds")
+saveRDS(seug2.2, file = "Phase_genome2_filtered.rds")
+
+
+## 2. Allelic expression of X-linked genes
+# X-linked genes with allelic information
+
+clone1_gene #gene name list of 1390G3-526
+clone2_gene #gene name list of NCLCN-261 (also used for NCLCN-12)
+clone3_gene #gene name list of XCL4-253
+
+
+# Extract counts of informative genes for each clone
+
+seug1 <- readRDS("Phase_genome1_filtered.rds")
+seug2 <- readRDS("Phase_genome2_filtered.rds")
+
+meta <- seug1@meta.data
+
+clone1_cell <- row.names(meta[meta$orig.ident=="1390G3526",])
+clone2_cell <- row.names(meta[meta$orig.ident=="NCLCN261" | meta$orig.ident=="NCLCN12",])
+clone3_cell <- row.names(meta[meta$orig.ident=="XCL4",])
+
+data_clone1_g1 <- as.data.frame(GetAssayData(seug1, slot="count"))[clone1_gene,] %>% dplyr::select(all_of(clone1_cell))
+data_clone1_g2 <- as.data.frame(GetAssayData(seug2, slot="count"))[clone1_gene,] %>% dplyr::select(all_of(clone1_cell))
+m1 <- as.matrix(data_clone1_g1); m2 <- as.matrix(data_clone1_g2); clone1_sum <- m1 + m2
+
+data_clone2_g1 <- as.data.frame(GetAssayData(seug1, slot="count"))[clone2_gene,] %>% dplyr::select(all_of(clone2_cell))
+data_clone2_g2 <- as.data.frame(GetAssayData(seug2, slot="count"))[clone2_gene,] %>% dplyr::select(all_of(clone2_cell))
+m1 <- as.matrix(data_clone2_g1); m2 <- as.matrix(data_clone2_g2); clone2_sum <- m1 + m2
+
+data_clone3_g1 <- as.data.frame(GetAssayData(seug1, slot="count"))[clone3_gene,] %>% dplyr::select(all_of(clone3_cell))
+data_clone3_g2 <- as.data.frame(GetAssayData(seug2, slot="count"))[clone3_gene,] %>% dplyr::select(all_of(clone3_cell))
+m1 <- as.matrix(data_clone3_g1); m2 <- as.matrix(data_clone3_g2); clone3_sum <- m1 + m2
+
+data_clone1_g1$gene <- rownames(data_clone1_g1); data_clone1_g2$gene <- rownames(data_clone1_g2)
+data_clone2_g1$gene <- rownames(data_clone2_g1); data_clone2_g2$gene <- rownames(data_clone2_g2)
+data_clone3_g1$gene <- rownames(data_clone3_g1); data_clone3_g2$gene <- rownames(data_clone3_g2)
+
+data_g01 <- merge(data_clone1_g1, data_clone2_g1, by.x="gene", by.y="gene", incomaprables = NA, all.x=TRUE, all.y=TRUE)
+data_g01 <- merge(data_g01, data_clone3_g1, by.x="gene", by.y="gene", incomaprables = NA, all.x=TRUE, all.y=TRUE)
+data_g01[is.na(data_g01)] <- 0
+
+data_g02 <- merge(data_clone1_g2, data_clone2_g2, by.x="gene", by.y="gene", incomaprables = NA, all.x=TRUE, all.y=TRUE)
+data_g02 <- merge(data_g02, data_clone3_g2, by.x="gene", by.y="gene", incomaprables = NA, all.x=TRUE, all.y=TRUE)
+data_g02[is.na(data_g02)] <- 0
+
+data_clone1_sum <- as.data.frame(clone1_sum); data_clone1_sum$gene <- rownames(data_clone1_sum)
+data_clone2_sum <- as.data.frame(clone2_sum); data_clone2_sum$gene <- rownames(data_clone2_sum)
+data_clone3_sum <- as.data.frame(clone3_sum); data_clone3_sum$gene <- rownames(data_clone3_sum)
+
+data_sum <- merge(data_clone1_sum, data_clone2_sum, by.x="gene", by.y="gene", incomaprables = NA, all.x=TRUE, all.y=TRUE)
+data_sum <- merge(data_sum, data_clone3_sum, by.x="gene", by.y="gene", incomaprables = NA, all.x=TRUE, all.y=TRUE)
+data_sum[is.na(data_sum)] <- 0
+
+# Number of cells (columns of data_sum): 11,509
+data_sum_max <- data_sum; data_sum_max$max <- apply(data_sum_max[,c(2:11509)], 1, max); geneList <- data_sum_max[data_sum_max$max>0,1]
+
+data_g01 <- data_g01 %>% subset(gene %in% geneList)
+data_g02 <- data_g02 %>% subset(gene %in% geneList)
+
+saveRDS(data_g01, file = "Phase_genome1_filtered_block_chrX.rds")
+saveRDS(data_g02, file = "Phase_genome2_filtered_block_chrX.rds")
+
+data_sum_geneList <- data_sum %>% subset(gene %in% geneList)
+saveRDS(data_sum_geneList, file = "Phase_genome1_genome2_filtered_block_chrX.rds")
+
+
+# Classify the allelic expression of each gene in each cell
+# 0: not detected, 1: genome1 only, 2: genome2 only, 3: both alleles
+
+data_sum_geneList <- readRDS("Phase_genome1_genome2_filtered_block_chrX.rds")
+geneList <- data_sum_geneList$gene #667
+
+data_g01 <- readRDS("Phase_genome1_filtered_block_chrX.rds")
+data_g02 <- readRDS("Phase_genome2_filtered_block_chrX.rds")
+
+meta <- seug1@meta.data %>% dplyr::select(sample,sampleGroup, cluster, cluster2)
+bfile <- meta %>% rownames_to_column("cell")
+
+for (i in 1:length(geneList)){
+  ngene <- geneList[i]
+  pdat <- data_g01 %>% filter(gene==ngene) %>% column_to_rownames("gene") %>%  t() %>% as.data.frame()
+  qdat <- data_g02 %>% filter(gene==ngene) %>% column_to_rownames("gene") %>%  t() %>% as.data.frame()
+  colnames(pdat) <- "exp1"
+  pdat <- pdat %>% rownames_to_column("cell")
+  colnames(qdat) <- "exp2"
+  qdat <- qdat %>% rownames_to_column("cell")
+  joined <- inner_join(pdat, qdat, by = c("cell" = "cell")) 
+  joined$class <- 0
+  for (j in 1:nrow(joined)){
+    c1 <- joined[j,2]
+    c2 <- joined[j,3]
+    if(c1>0 & c2<=0){joined[j,4] <- 1}
+    else if(c1>0 & c2>0){joined[j,4] <- 3}
+    else if(c1<=0 & c2>0){joined[j,4] <- 2}
+  }
+  colnames(joined)[4] <- ngene
+  bfile <- inner_join(bfile, joined[,c(1,4)], by = c("cell" = "cell")) 
+}
+
+write.table(bfile,"Phase_genome1_genome2_filtered_block_chrX_gene_class.txt", sep="\t", quote=F, row.names=F)
+
+# Add gene positions and group iPSC samples by clone
+bfile <- read.delim("Phase_genome1_genome2_filtered_block_chrX_gene_class.txt", header = TRUE, check.names=F)
+
+data1 <- reshape2::melt(bfile, id.vars=c("cell","sampleGroup","sample","cluster","cluster2"),variable.name="gene",value.name="class")
+data2 <- data1[data1$class>0,]
+
+geneinfo <- read.delim("gene_information.txt", header = FALSE)
+# chr1     Gnomon gene  29926  31295  +  gene3  MIR1302-2HG
+# chr1 BestRefSeq gene  34611  36081  -  gene5      FAM138A
+# chr1 BestRefSeq gene  69091  70008  +  gene8        OR4F5
+# chr1 BestRefSeq gene 134773 140566  - gene12    LOC729737
+# chr1     Gnomon gene 200442 203983  + gene18 LOC107985721
+# chr1     Gnomon gene 350706 476822  - gene21 LOC112268260
+
+geneinfo1 <- geneinfo %>% mutate(start=V4) %>% dplyr::select(start,V8)
+
+data3 <- merge(data2, geneinfo1, by.x="gene", by.y="V8", incomparable = NA)
+
+data3 <- data3 %>% mutate(sample2=
+                            case_when(cluster=="iPSC"&sampleGroup=="G526"~"G526",
+                                      cluster=="iPSC"&sampleGroup=="N261"~"N261",
+                                      cluster=="iPSC"&sampleGroup=="N012"~"N012",
+                                      cluster=="iPSC"&sampleGroup=="X253"~"X253",
+                                      TRUE ~ as.character(sample)))
+c1 <- c("iPSC","M","PL","L")
+c2 <- c("G526","1390G3526_ag77","1390G3526_ag119","N261","NCLCN261_ag75","NCLCN261_ag121","NCLCN261_ag19W",
+        "N012","NCLCN12_ag19W","X253","XCL4_ag91")
+
+data3$annot <- paste(data3$cluster2,data3$sample2,data3$gene,sep="_")
+a1 <- as.data.frame(tapply(data3$annot,data3$annot,length)) %>% rownames_to_column("annot") %>% filter(tapply(data3$annot,data3$annot,length)>=10)
+a2 <- a1$annot
+data4 <- data3 %>% filter(annot%in%a2==TRUE) %>% filter(sample2%in%c2==TRUE) %>% filter(cluster2%in%c1==TRUE)
+
+# Split by sample group (G526, N261, N012, X253) and count the number of cells in each class for each gene
+# for G526
+data5 <- data4 %>% filter(sampleGroup=="G526")
+write.table(data5, "Phase_genome1_genome2_filtered_block_chrX_gene_class_G526.txt", quote=F, row.names=F, sep="\t")
+
+dat <- read.delim("Phase_genome1_genome2_filtered_block_chrX_gene_class_G526.txt", header = TRUE)
+dat$sample2_cluster2 <- paste(dat$sample2,dat$cluster2, sep="_")
+n1 <- c("G526_iPSC","1390G3526_ag77_M","1390G3526_ag77_PL","1390G3526_ag77_L","1390G3526_ag119_M","1390G3526_ag119_PL","1390G3526_ag119_L")
+dat0 <- data.frame()
+for (i in 1:length(n1)){
+  c01 <- n1[i]
+  dat_1 <- dat %>% filter(sample2_cluster2==c01)
+  c02 <- dat_1$cluster2[1]
+  c03 <- dat_1$sample2[1]
+  aa <- table(dat_1$gene, dat_1$class) %>% as.matrix() 
+  class1 <- aa[,1]
+  class2 <- aa[,2]
+  class3 <- aa[,3]
+  gene <- row.names(aa)
+  aa1 <- data.frame(gene=gene, class1=class1, class2=class2, class3=class3)
+  aa1$cluster2 <- c02
+  aa1$sample2 <- c03
+  aa1$ncell <- apply(aa1[,c(2:4)], 1, sum)
+  aa1$g1_r <- round(aa1$class1/aa1$ncell,4)
+  dat0 <- rbind(dat0, aa1)
+}
+write.table(dat0, "Phase_genome1_genome2_filtered_block_chrX_gene_class_G526_stats.txt",row.names=F, quote=F, sep="\t")
+
+
+# Genes with genome1 ratio >= 0.9 in all non-iPSC groups: monoallelic; otherwise biallelic
+# for G526
+data5 <- read.delim("Phase_genome1_genome2_filtered_block_chrX_gene_class_G526.txt", header = TRUE)
+data6 <- read.delim("Phase_genome1_genome2_filtered_block_chrX_gene_class_G526_stats.txt", header = TRUE)
+
+gene_min <- data6 %>%
+  dplyr::filter(cluster2 != "iPSC") %>%
+  group_by(gene) %>%
+  summarise(g1_r_min = min(g1_r))
+
+gene_mono <- gene_min$gene[gene_min$g1_r_min >= 0.9]
+gene_bi   <- gene_min$gene[gene_min$g1_r_min <  0.9]
+
+gene1 <- data5 %>%
+  distinct(gene, start) %>%
+  mutate(value     = 1,
+         gene_mono = gene %in% gene_mono,
+         gene_bi   = gene %in% gene_bi)
+write.table(gene1, "Phase_genome1_genome2_filtered_block_chrX_gene_class_G526_gene.txt", sep="\t", quote=F, row.names=F)
+
+
+## 3. Xi-ratio (Xi-usage) of each cell (Figure 6B)
+
+data_g01 <- readRDS("Phase_genome1_filtered_block_chrX.rds")
+data_g02 <- readRDS("Phase_genome2_filtered_block_chrX.rds")
+
+ncell <- 11508
+l1 <- matrix(nrow=ncell, ncol=4)
+for (i in 1:ncell){
+  n1 <- colnames(data_g01)[i+1]; l1[i,1] <- n1
+  g1 <- data_g01 %>% dplyr::select(gene,n1)
+  g2 <- data_g02 %>% dplyr::select(gene,n1)
+  a3 <- merge(g1, g2, by.x="gene",by.y="gene", incomparable = NA)
+  colnames(a3) <- c("gene","g1","g2")
+  a3$sum <- a3$g1 + a3$g2
+  a3$ratio <- 2
+  for (j in 1:nrow(a3)){
+    c1 <- a3[j,2]
+    c3 <- a3[j,4]
+    if(c3 <= 0){a3[j,5] <- 0.5}
+    else{a3[j,5] <- round(c1/c3,4)}
+  }
+  a4 <- a3[a3$sum>=1,]
+  x1 <- nrow(a4)
+  x2 <- round(mean(a4$ratio),4)
+  x3 <- nrow(a4[a4$ratio > 0.9,])
+  l1[i,] <- c(n1, x1, x2,x3)
+}
+l1 <- as.data.frame(l1)
+colnames(l1) <- c("cell","n_count_1","ratio_mean","n_genome1_0.9")
+write.table(l1, "Phase_genome1_filtered_block_chrX_Xa_usage.txt", sep="\t", quote=F, row.names=F)
+
+l1 <- read.delim("Phase_genome1_filtered_block_chrX_Xa_usage.txt", header = TRUE)
+l1$ratio_mean_Xi <- 1 - l1$ratio_mean
+write.table(l1, "Phase_genome1_filtered_block_chrX_Xa_Xi_usage.txt", sep="\t",quote=FALSE, row.names=FALSE)
+
+
+## 4. X-linked UMI counts of each cell (Figure 6C)
+
+seurat <- readRDS("germ_iPSC_worecode.rds")
+clusters <- c("iPSC", "M", "PL", "L", "ZP", "D")
+
+cell <- seurat@meta.data %>%
+  dplyr::filter(cluster2 %in% clusters) %>%
+  rownames_to_column("cell")
+
+# Gene annotation: V1 = chromosome, V8 = gene name
+geneinfo <- read.delim("/Volumes/ExtremePro4TB/sy/cluster1_ChIP/chromium_3seq/chromium_3seq_GRCh38p12_chrxm_v3_cr601_gene.txt", header = FALSE)
+stopifnot(!any(duplicated(geneinfo$V8)))          # one row per gene name
+
+counts <- GetAssayData(seurat, slot = "counts")[, cell$cell]
+genes  <- intersect(rownames(counts), geneinfo$V8)
+chr    <- geneinfo$V1[match(genes, geneinfo$V8)]
+
+# UMI counts per chromosome in each cell (chromosomes x cells)
+chr_counts <- fac2sparse(chr) %*% counts[genes, ]
+
+# chrX fraction among chr1-22 and chrX
+nuclear <- paste0("chr", c(1:22, "X"))
+
+l1 <- as.data.frame(t(as.matrix(chr_counts))) %>%
+  rownames_to_column("cell") %>%
+  inner_join(cell, by = "cell") %>%
+  mutate(chr_total = rowSums(across(all_of(nuclear))),
+         chrX_r    = round(chrX / chr_total, 4))
+
+write.table(l1, "germ_iPSC_worecode_chr_count.txt", sep = "\t", quote = FALSE, row.names = FALSE)
+
+
+
+## 5. plot
+
+# Allele ratio of genes in G526 (Figure 6A)
+datf <- read.delim("Phase_genome1_genome2_filtered_block_chrX_gene_class_G526.txt", header = TRUE)
+ggplot(datf,aes(x=reorder(gene,start),fill=class))+
+  geom_bar(position="fill")+
+  facet_grid(sample2+cluster2~.) 
+
+# Allelic expression states along chrX in G526 (Figure 6A)
+gene1 <- read.delim("Phase_genome1_genome2_filtered_block_chrX_gene_class_G526_gene.txt", header = TRUE)
+gene2 <- gene1[gene1$gene_mono==TRUE | gene1$gene_bi==TRUE,]
+gene2$gene_mono <- factor(gene2$gene_mono, levels=c("TRUE", "FALSE"))
+
+ggplot(gene2,aes(x=start,y=value, colour=gene_mono, fill=gene_mono))+
+  geom_bar(stat="identity", linewidth=0.5,alpha=0.5)+
+  facet_grid(gene_mono~.)
+
+# Xi-ratio (Figure 6B) 
+datf <- read.delim("Phase_genome1_filtered_block_chrX_Xa_Xi_usage.txt", header = TRUE)
+
+seug1 <- readRDS("Phase_genome1_filtered.rds")
+meta <- seug1@meta.data %>% rownames_to_column("cell") %>% dplyr::select(cell,sample, cluster, cluster2)
+
+datf2 <- merge(datf, meta, by.x="cell", by.y="cell", incomparable =NA)
+datf2.1 <- datf2 %>% filter(cluster2%in%c("iPSC","M","PL","L"))
+ggplot(datf2.1,aes(x=cluster, y=ratio_mean_Xi, fill=cluster))+
+  geom_boxplot(alpha=0.8, colour="gray30")+
+  facet_grid(.~sample)
+
+# X-linked UMI ratio (Figure 6C) 
+datf <- read.delim("germ_iPSC_worecode_chr_count.txt", header = TRUE)
+ggplot(datf,aes(x=cluster,y=chrX_r,fill=cluster))+
+  geom_boxplot(alpha=0.8, colour="gray30")+
+  facet_grid(.~sample)
+
+
+# Xi-ratio by cluster (Figure EV6B) 
+datf <- read.delim("Phase_genome1_filtered_block_chrX_Xa_Xi_usage.txt", header = TRUE)
+
+seug1 <- readRDS("Phase_genome1_filtered.rds")
+meta <- seug1@meta.data %>% rownames_to_column("cell") %>% dplyr::select(cell,sample, cluster, cluster2)
+
+datf2 <- merge(datf1, meta, by.x="cell", by.y="cell", incomparable =NA)
+datf2.1 <- datf2 %>% filter(cluster2%in%c("iPSC","M","PL","L"))
+
+datf2.2 <- datf2.1 %>% mutate(cluster3 = cluster2)
+datf2.2 <- mutate(datf2.2, cluster3 = case_when(cluster=="PL1" ~ "PL1",
+                                                cluster=="PL2" ~ "PL2",
+                                                cluster=="PL3" ~ "PL3",
+                                                cluster=="L1" ~ "L1",
+                                                cluster=="L2" ~ "L2",
+                                                cluster=="L3" ~ "L3",
+                                                cluster=="L4" ~ "L4",
+                                                TRUE ~ cluster2))
+datf2.2 <- mutate(datf2.2, Xi_class = case_when(ratio_mean_Xi < 0.1 ~ "class1",
+                                                ratio_mean_Xi >= 0.1 & ratio_mean_Xi < 0.2 ~ "class2",
+                                                ratio_mean_Xi >= 0.2 & ratio_mean_Xi < 0.3 ~ "class3",
+                                                ratio_mean_Xi >= 0.3 & ratio_mean_Xi < 0.4 ~ "class4",
+                                                ratio_mean_Xi >= 0.4 & ratio_mean_Xi < 0.5 ~ "class5",
+                                                ratio_mean_Xi >= 0.5 ~ "class6"))
+datf2.3 <- datf2.2 %>% filter(cluster%in%c("iPSC")==FALSE)
+
+ggplot(datf2.3,aes(x=Xi_class,fill=cluster3))+
+  geom_bar()+
+  facet_wrap(~sample, ncol=7, scales="free_y")
+
+ggplot(datf2.3,aes(x=Xi_class,fill=cluster3))+
+  geom_bar(position="fill")+
+  facet_wrap(~sample, ncol=7, scales="free_y")
