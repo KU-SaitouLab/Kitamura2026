@@ -1,5 +1,5 @@
 # Codes used in  
-Kitamura, Y. et al. Distinct epigenetic signatures in pluripotent stem cells shape DNA
+Kitamura, A. et al. Distinct epigenetic signatures in pluripotent stem cells shape DNA
 methylome reprogramming of the human germ line in vitro. (2026) doi:XXXXXXXXXX.  
 
 ## 1. 10xscRNAseq  
