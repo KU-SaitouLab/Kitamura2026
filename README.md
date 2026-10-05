@@ -23,6 +23,10 @@ methylome reprogramming of the human germ line in vitro. (2026) doi:XXXXXXXXXX.
    3. Peak calling  
 
 ## 4. Haplotype phasing  
+   1. Hetelozygous SNP calling and assigning haplotype phasing from ONT-Ultra-long reads 
+   2. Allele-specific read assignment for ONT- and EM-seq reads.
+  
+## 5. Haplotype phasing 2  
  06_Analysis.txt  
   Allele-specific read assignment in 10x scRNA-seq;  
    1. Create a reference with SNP positions N-masked;  
@@ -33,7 +37,7 @@ methylome reprogramming of the human germ line in vitro. (2026) doi:XXXXXXXXXX.
    1. Align to the N-masked reference, split reads by haplotype;  
    2. Allele-specific read counts per ROI and normalization  
 
-## 5. X chromosome analysis  
+## 6. X chromosome analysis  
  08_Analysis.txt  
   X chromosome analysis of mCG data;  
    1. Allele-specific mCG level per region from CpG data;  
