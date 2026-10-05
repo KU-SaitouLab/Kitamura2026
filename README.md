@@ -7,6 +7,8 @@
 
 ## 2. EMseq  
  04_Analysis.txt  
+ 
+   0. Trimming, mapping and removal of duplicates;  
    1. mCG ratio per region from CpG data;  
    2. UHC and heatmap;  
    3. Overlap with TEs (Figure 4C, Figure EV5D);  
@@ -23,7 +25,8 @@
   Allele-specific read assignment in 10x scRNA-seq;  
    1. Create a reference with SNP positions N-masked;  
    2. Split reads by haplotype  
- 07_Analysis.txt  
+###
+07_Analysis.txt  
   Allele-specific read assignment in ChIP-seq;  
    1. Align to the N-masked reference, split reads by haplotype;  
    2. Allele-specific read counts per ROI and normalization  
