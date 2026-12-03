@@ -1,7 +1,7 @@
 # Codes used in  
 
 Ayaka Kitamura, Yukihiro Yabuta, Ken Mizuta, Ikuhiro Okamoto, Hiroshi Ohta, Yoshitaka Katou, Taro Tsujimura, Takuya Yamamoto, Mitinori Saitou & Shihori Yokobayashi  
-Distinct epigenetic signatures in pluripotent stem cells shape DNA methylome reprogramming of the human germ line in vitro. EMBO J (2026).　　
+Distinct epigenetic signatures in pluripotent stem cells shape DNA methylome reprogramming of the human germ line in vitro. *EMBO J* (2026).　　
 
 doi:10.1038/s44318-026-00979-7.  
 https://doi.org/10.1038/s44318-026-00979-7
